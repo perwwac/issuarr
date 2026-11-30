@@ -167,7 +167,10 @@ def test_file_column_has_a_resize_handle():
 
 @pytest.mark.unit
 def test_every_issue_column_has_a_resize_handle():
-    """Each issues column can be dragged. A handle click does not sort. Annuals have none."""
+    """Each issues column can be dragged. A handle click does not sort. Annuals have none.
+
+    Store Date is the same heading rewritten on load. That rewrite keeps the handle.
+    """
     html = (ROOT / 'data/interfaces/default/comicdetails_update.html').read_text(encoding='utf-8')
     block = html[html.index('id="issue_table"'):html.index('id="annual_table"')]
     header = block[block.index('<thead>'):block.index('</thead>')]
@@ -207,3 +210,16 @@ def test_every_issue_column_has_a_resize_handle():
     for token in ('--select-col', '--num-col', '--name-col', '--date-col', '--status-col', '--file-col', '--size-col', '--options-col'):
         assert 'var(%s)' % token in css
     assert '#annual_table .col-resize' not in css
+    heading = html[html.index('function issueDateHeading'):html.index('function display_date')]
+    assert "label === 'Store Date'" in heading
+    assert 'class="col-resize"' in heading and 'role="separator"' in heading
+    assert 'Resize the ' in heading and 'store date column' in heading
+    assert 'Drag to resize the ' in heading
+    show = html[html.index('function display_date'):html.index('function fix_cv_removed')]
+    assert "issueDateHeading('Store Date')" in show
+    assert "issueDateHeading('Cover Date')" in show
+    assert show.index("issueDateHeading('Store Date')") < show.index('bindFileColumnResize()')
+    annual_sets = [line for line in show.splitlines() if '$(annual_item).html(' in line]
+    assert annual_sets == ["                $(annual_item).html('Cover Date');",
+                           "                $(annual_item).html('Store Date');"]
+    assert 'col-resize' not in '\n'.join(annual_sets)
