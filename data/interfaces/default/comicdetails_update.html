@@ -437,7 +437,7 @@
                                 <th id="issuename">Name</th>
                                 <th id="reldate">Cover Date</th>
                                 <th id="status">Status</th>
-                                <th id="filename">File</th>
+                                <th id="filename">File<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the file column" title="Drag to resize the file column"></span></th>
                                 <th id="filesize">Size</th>
                                 <th id="options">Options</th>
                         </tr>
@@ -543,6 +543,41 @@
             if (!name) return '';
             var slash = name.lastIndexOf('/');
             return slash === -1 ? name : name.slice(slash + 1);
+        }
+        // Drag the File header. The chosen width lives on the table, so a redraw keeps it and Size stays next to File.
+        function bindFileColumnResize() {
+            var table = document.getElementById('issue_table');
+            var handle = table && table.querySelector('thead th#filename .col-resize');
+            if (!handle || handle.dataset.bound) return;
+            handle.dataset.bound = '1';
+            var th = handle.parentNode;
+            var drag = null;
+            handle.addEventListener('pointerdown', function (e) {
+                if (e.button !== undefined && e.button !== 0) return;
+                drag = { id: e.pointerId, x: e.clientX, w: th.getBoundingClientRect().width };
+                document.body.classList.add('is-col-resize');
+                try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+                e.preventDefault();
+                e.stopPropagation();
+            });
+            handle.addEventListener('pointermove', function (e) {
+                if (!drag || e.pointerId !== drag.id) return;
+                var w = Math.max(64, Math.round(drag.w + (e.clientX - drag.x)));
+                table.style.setProperty('--file-col', w + 'px');
+                table.classList.add('is-file-sized');
+                e.preventDefault();
+            });
+            function endDrag(e) {
+                if (!drag || (e && e.pointerId !== undefined && e.pointerId !== drag.id)) return;
+                drag = null;
+                document.body.classList.remove('is-col-resize');
+            }
+            handle.addEventListener('pointerup', endDrag);
+            handle.addEventListener('pointercancel', endDrag);
+            handle.addEventListener('click', function (e) {
+                e.preventDefault();
+                e.stopPropagation();
+            });
         }
         function issueStatus(full, withSecondary) {
             var st = full[3] || '';
@@ -1696,8 +1731,10 @@
                      },
                      "fnInitComplete": function(oSettings, json)
                      {
+                         bindFileColumnResize();
                      },
                 });
+                bindFileColumnResize();
                 $('#annual_table').dataTable( {
                     "preDrawCallback": function (settings){
                         pageScrollPos = $('#annual_table div.datatables_scrollBody').scrollTop();

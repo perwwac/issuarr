@@ -690,9 +690,18 @@ table.dt tr.is-picked td { background: color-mix(in srgb, var(--text) 8%, var(--
 #issue_table td:nth-child(2), #annual_table td:nth-child(3), #tabs-issues .date_edit, #tabs-issues td:nth-child(4) { white-space: nowrap; }
 #issue_table .issue-file { display: inline-block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; font-family: var(--font-mono); font-size: 12.5px; }
 #issue_table .issue-size { white-space: nowrap; font-variant-numeric: tabular-nums; font-family: var(--font-mono); font-size: 12.5px; }
+#issue_table th#filename { position: relative; }
+#issue_table th#filename.sorting, #issue_table th#filename.sorting_asc, #issue_table th#filename.sorting_desc { background-position: right 14px center; padding-right: 26px !important; }
+#issue_table .col-resize { position: absolute; top: 0; right: 0; z-index: 2; width: 10px; height: 100%; cursor: col-resize; touch-action: none; user-select: none; }
+#issue_table .col-resize::before { content: ""; position: absolute; top: 8px; bottom: 8px; left: 4px; width: 2px; border-radius: 1px; background: var(--line); }
+#issue_table .col-resize:hover::before, body.is-col-resize #issue_table .col-resize::before { background: var(--text-2); }
+body.is-col-resize { cursor: col-resize; user-select: none; }
+table#issue_table.is-file-sized th#filename, table#issue_table.is-file-sized td#filename { width: var(--file-col) !important; min-width: var(--file-col); max-width: none !important; }
+#issue_table.is-file-sized .issue-file { max-width: 100%; }
 @media (max-width: 600px) {
   /* Phones: drop the name and date columns so number, status and actions fit without sideways scrolling. */
   #issue_table .issue-file { max-width: 110px; }
+  #issue_table.is-file-sized .issue-file { max-width: 100%; }
   #issue_table th:nth-child(3), #issue_table td:nth-child(3), #issue_table th:nth-child(4), #issue_table td:nth-child(4),
   #annual_table th:nth-child(4), #annual_table td:nth-child(4), #annual_table th:nth-child(5), #annual_table td:nth-child(5) { display: none; }
   #tabs-issues table.display th, #tabs-issues table.display td { padding: 8px 6px !important; }

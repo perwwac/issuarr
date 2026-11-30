@@ -1,6 +1,7 @@
 """Issues tab: the file column reads Location, and the table header sits beside Status.
 The size column, immediately to the right of File, is that file's size on disk."""
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -133,3 +134,32 @@ def test_issues_table_header_puts_size_beside_file():
     annual_js = html[html.index('"ajaxSource": "loadAnnualDetails"'):html.index('"rowGroup"')]
     assert "issueActions(full, 'a')" in annual_js
     assert 'issue-size' not in annual_js
+
+
+def _css_without_comments(path):
+    return re.sub(r'/\*.*?\*/', '', path.read_text(encoding='utf-8'), flags=re.S)
+
+
+@pytest.mark.unit
+def test_file_column_has_a_resize_handle():
+    """The issues File header can be dragged wider. Annuals have no handle, and a name still ellipsizes until then."""
+    html = (ROOT / 'data/interfaces/default/comicdetails_update.html').read_text(encoding='utf-8')
+    block = html[html.index('id="issue_table"'):html.index('id="annual_table"')]
+    file_th = block[block.index('id="filename"'):block.index('id="filesize"')]
+    assert 'class="col-resize"' in file_th
+    assert 'Resize the file column' in file_th
+    assert file_th.index('File') < file_th.index('col-resize')
+    annual = html[html.index('id="annual_table"'):html.index('</thead>', html.index('id="annual_table"'))]
+    assert 'col-resize' not in annual
+    fn = html[html.index('function bindFileColumnResize'):html.index('function issueStatus')]
+    assert "getElementById('issue_table')" in fn
+    assert 'annual' not in fn
+    assert "--file-col" in fn and "is-file-sized" in fn
+    css = _css_without_comments(ROOT / 'data/css/issuarr.css')
+    default = re.search(r'#issue_table \.issue-file\s*\{([^}]*)\}', css).group(1)
+    assert 'text-overflow: ellipsis' in default and 'max-width: 280px' in default
+    assert 'cursor: col-resize' in css
+    sized = re.search(r'#issue_table\.is-file-sized \.issue-file\s*\{([^}]*)\}', css)
+    assert sized and 'max-width: 100%' in sized.group(1)
+    assert 'var(--file-col)' in css
+    assert '#annual_table .col-resize' not in css and '#annual_table .issue-file' not in css
