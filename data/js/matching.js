@@ -556,26 +556,31 @@
     state = { comicid: comicid, suspects: true };
     title.textContent = 'Files that may belong elsewhere';
     intro.textContent = 'Move a file to Needs attention, then use File as there to put it in the series it belongs to. ' +
-      'If a file is right where it is, leave it.';
+      'If a file does belong here, keep it in this series.';
     body.innerHTML = '<ul class="match-list">' + d.files.map(function (f, n) {
       return '<li class="match-row" data-n="' + n + '"><div class="match-covers">' + fileCover(f) + '</div>' +
         '<div class="match-file"><span class="match-name">' + fileName(f) + '</span>' +
         '<span class="match-meta">' + (f.number ? 'Now #' + esc(f.number) + ' · ' : '') + esc(f.note) + ' · ' + mb(f.size) + '</span>' +
-        '<div class="match-do"><button type="button" class="btn btn-sm btn-primary" data-away>Move to Needs attention</button></div></div></li>';
+        '<div class="match-do"><button type="button" class="btn btn-sm btn-primary" data-away>Move to Needs attention</button>' +
+        '<button type="button" class="btn btn-sm" data-keep>Keep in this series</button></div></div></li>';
     }).join('') + '</ul>';
-    body.querySelectorAll('[data-away]').forEach(function (b) {
-      b.addEventListener('click', function () {
-        var f = d.files[+b.closest('[data-n]').getAttribute('data-n')];
-        b.disabled = true;
-        post('match_send_away', { comicid: comicid, name: f.name }).then(function (r) {
-          window.Issuarr.toast(r.note || (r.ok ? 'Done.' : 'That didn\'t work.'), !!r.ok);
-          if (!r.ok) { b.disabled = false; return; }
-          b.closest('.match-row').remove();
-          reloadTable();
-          suspectsCheck();
-        }).catch(function () { window.Issuarr.toast('That didn\'t work. Check the log.', false); b.disabled = false; });
+    function suspectsAct(selector, url, after) {
+      body.querySelectorAll(selector).forEach(function (b) {
+        b.addEventListener('click', function () {
+          var f = d.files[+b.closest('[data-n]').getAttribute('data-n')];
+          b.disabled = true;
+          post(url, { comicid: comicid, name: f.name }).then(function (r) {
+            window.Issuarr.toast(r.note || (r.ok ? 'Done.' : 'That didn\'t work.'), !!r.ok);
+            if (!r.ok) { b.disabled = false; return; }
+            b.closest('.match-row').remove();
+            if (after) after();
+            suspectsCheck();
+          }).catch(function () { window.Issuarr.toast('That didn\'t work. Check the log.', false); b.disabled = false; });
+        });
       });
-    });
+    }
+    suspectsAct('[data-away]', 'match_send_away', reloadTable);
+    suspectsAct('[data-keep]', 'match_keep');
     if (!dlg.open) dlg.showModal();
   }
 

@@ -887,6 +887,7 @@ def dbcheck():
     c.execute('CREATE TABLE IF NOT EXISTS mylar_info(DatabaseVersion INTEGER PRIMARY KEY)')
     c.execute('CREATE TABLE IF NOT EXISTS library_files (Path TEXT PRIMARY KEY, Size INTEGER, Mtime REAL)')
     c.execute('CREATE TABLE IF NOT EXISTS unmatched_ignored (Path TEXT PRIMARY KEY, Size INTEGER, Mtime REAL)')
+    c.execute('CREATE TABLE IF NOT EXISTS volume_kept (ComicID TEXT, Name TEXT, Size INTEGER, PRIMARY KEY (ComicID, Name))')
     conn.commit()
 
     #create some indexes

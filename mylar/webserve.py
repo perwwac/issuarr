@@ -5098,6 +5098,12 @@ class WebInterface(object):
         self._attention_post()
         return self._attention_json(volume_check.send_away(comicid, name))
     match_send_away.exposed = True
+
+    def match_keep(self, comicid, name):
+        self._attention_post()
+        return self._attention_json(volume_check.keep(comicid, name))
+    match_keep.exposed = True
+
     def match_wrong_series(self, comicid, newid, name=None, year=None, move=None, remove=None):
         self._attention_post()
         return self._attention_json(matching.wrong_series(comicid, newid, name, year, move=move == '1', remove=remove == '1'))
