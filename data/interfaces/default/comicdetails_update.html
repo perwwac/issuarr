@@ -1369,6 +1369,12 @@
             });
         }
 
+        // The date heading is rewritten to Store Date or Cover Date. Keep the same drag handle on the
+        // issues table (it sits between that column and Status). A rewritten node is bound again below.
+        function issueDateHeading(label) {
+            var name = label === 'Store Date' ? 'store date column' : 'date column';
+            return label + '<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the ' + name + '" title="Drag to resize the ' + name + '"></span>';
+        }
         function display_date(action) {
             if (action === null){
                 dd = "${default_dates}";
@@ -1378,14 +1384,15 @@
             issue_item = $('#issue_table').DataTable().column(3).header();
             annual_item = $('#annual_table').DataTable().column(4).header();
             if (dd == 'Show Cover Date'){ 
-                $(issue_item).html('Cover Date');
+                $(issue_item).html(issueDateHeading('Cover Date'));
                 $(annual_item).html('Cover Date');
                 document.getElementById("display_the_date").innerHTML = 'Show Store Date';
             } else {
-                $(issue_item).html('Store Date');
+                $(issue_item).html(issueDateHeading('Store Date'));
                 $(annual_item).html('Store Date');
                 document.getElementById("display_the_date").innerHTML = 'Show Cover Date';
             }
+            bindFileColumnResize();
             reload_tables();
         }
         function fix_cv_removed(option, delete_cv_dir) {
