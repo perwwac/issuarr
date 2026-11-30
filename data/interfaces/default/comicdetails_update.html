@@ -438,6 +438,7 @@
                                 <th id="reldate">Cover Date</th>
                                 <th id="status">Status</th>
                                 <th id="filename">File</th>
+                                <th id="filesize">Size</th>
                                 <th id="options">Options</th>
                         </tr>
                 </thead>
@@ -1588,8 +1589,18 @@
                            }
                        },
                        {
-                           "sortable": false,
+                           "sortable": true,
                            "targets": [6],
+                           "visible": true,
+                           "render": function (data,type,full){
+                               var size = full[13] || '';
+                               if (!size) return '';
+                               return '<span class="issue-size" title="' + escHtml(size) + '">' + escHtml(size) + '</span>';
+                           }
+                       },
+                       {
+                           "sortable": false,
+                           "targets": [7],
                            "visible": true,
                            "render": function (data,type,full){
                                return issueActions(full, '');
@@ -1597,7 +1608,7 @@
                        },
                        {
                           "sortable": false,
-                          "targets": [ 7 ],
+                          "targets": [ 8 ],
                           "visible": false,
                           "render":function (data,type,full) {
                                return full[5];
@@ -1605,7 +1616,7 @@
                        },
                        {
                           "sortable": false,
-                          "targets": [ 8 ],
+                          "targets": [ 9 ],
                           "visible": false,
                           "render":function (data,type,full) {
                               return full[8];
@@ -1613,7 +1624,7 @@
                        },
                        {
                           "sortable": false,
-                          "targets": [ 9 ],
+                          "targets": [ 10 ],
                           "visible": false,
                           "render":function (data,type,full) {
                               return full[4];
@@ -1659,6 +1670,7 @@
                          nRow.children[3].id = 'status';
                          nRow.children[4].id = 'issueid';
                          if (nRow.children[5]) nRow.children[5].id = 'filename';
+                         if (nRow.children[6]) nRow.children[6].id = 'filesize';
                          //[5] = location;
                          //[6] = comicsize;
                          //[7] = comicid;
@@ -1667,6 +1679,7 @@
                          //[10] = storedate;
                          //[11] = secondary;
                          //[12] = alt_issuenumber;
+                         //[13] = filesize;
                          return nRow;
                      },
                      "drawCallback": function (settings) {

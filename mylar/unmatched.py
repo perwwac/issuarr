@@ -377,3 +377,92 @@ def series_others(comicid):
         out.append(row)
     out.sort(key=lambda r: (r['series'] is not None, (r['sub'] or '').lower(), r['name'].lower()))
     return {'ok': True, 'files': out}
+
+
+def _location_paths(location, comic_location, dirs):
+    if not location:
+        return []
+    if os.path.isabs(location):
+        return [location]
+    out = []
+    if comic_location and comic_location != 'None':
+        out.append(os.path.join(comic_location, location))
+    for d in dirs:
+        joined = os.path.join(d, location)
+        if joined not in out:
+            out.append(joined)
+    return out
+
+
+def _issue_points_at(myDB, real, dirs):
+    """True when an issue or annual Location is this file. real is already a real path."""
+    for table in ('issues', 'annuals'):
+        rows = myDB.select(
+            "SELECT c.ComicLocation, i.Location FROM %s i JOIN comics c ON c.ComicID = i.ComicID "
+            "WHERE i.Location IS NOT NULL AND i.Location != ''" % table)
+        for r in rows:
+            for candidate in _location_paths(r['Location'], r['ComicLocation'], dirs):
+                try:
+                    if os.path.realpath(candidate) == real:
+                        return True
+                except OSError:
+                    continue
+    return False
+
+
+def delete_series_file(comicid, path):
+    """Delete one unmapped file from a series' folder.
+
+    The file has to sit inside that series' folder. A directory is left alone, and so is any
+    file an issue or annual already points to. This does not rescan the library.
+    """
+    from mylar import matching
+    comic = _comic(comicid)
+    if comic is None or not comic['ComicLocation']:
+        return {'ok': False, 'note': 'That series isn\'t on your watchlist, or has no folder yet.'}
+    dirs = [d for d in (_norm(x) for x in matching.series_dirs(comic)) if d]
+    path = _norm(path)
+    if not path:
+        return {'ok': False, 'note': 'No file was given.'}
+    real_dirs = []
+    for d in dirs:
+        try:
+            real_dirs.append(os.path.realpath(d))
+        except OSError:
+            continue
+    try:
+        real = os.path.realpath(path)
+    except OSError:
+        real = path
+    if not any(_under(real, d) for d in real_dirs):
+        return {'ok': False, 'note': 'That file isn\'t in this series\' folder.'}
+    if os.path.isdir(path) or real in real_dirs:
+        return {'ok': False, 'note': 'Folders aren\'t deleted from here.'}
+    if not os.path.isfile(path):
+        return {'ok': False, 'note': 'That file isn\'t there.'}
+    myDB = db.DBConnection()
+    if _issue_points_at(myDB, real, dirs):
+        return {'ok': False, 'note': 'That file belongs to an issue, so it stays.'}
+    # The same files the series page lists: comic files in the folder, not an arbitrary path.
+    listed = False
+    for f in matching.walk(dirs):
+        try:
+            listed = os.path.realpath(f['path']) == real
+        except OSError:
+            continue
+        if listed:
+            break
+    if not listed:
+        return {'ok': False, 'note': 'That file isn\'t an unmatched file in this series\' folder.'}
+    try:
+        os.remove(path)
+    except OSError as e:
+        logger.warn('[UNMATCHED] Could not delete %s: %s' % (os.path.basename(path), e))
+        return {'ok': False, 'note': 'Couldn\'t delete the file: %s' % e}
+    try:
+        myDB.action('DELETE FROM library_files WHERE Path=?', [path])
+    except Exception as e:
+        logger.fdebug('[UNMATCHED] library_files not updated for %s: %s' % (os.path.basename(path), e))
+    forget()
+    logger.info('[UNMATCHED] Deleted %s.' % os.path.basename(path))
+    return {'ok': True}

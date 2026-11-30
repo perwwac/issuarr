@@ -244,6 +244,45 @@ def query_delay(value, low=3, high=60):
         return mylar.CONFIG.DDL_QUERY_DELAY
 
 
+def file_size_label(size_bytes):
+    """On-disk size as B, KB, MB or GB. Empty when there is no file."""
+    if size_bytes is None:
+        return ''
+    units = (('B', 0), ('KB', 0), ('MB', 1), ('GB', 2))
+    num = float(size_bytes)
+    for suffix, precision in units:
+        if num < 1024.0 or suffix == 'GB':
+            break
+        num /= 1024.0
+    shown = '%d' % num if precision == 0 else str(round(num, ndigits=precision))
+    return '%s %s' % (shown, suffix)
+
+
+def issue_file_bytes(comic_location, location, secondary_folder=None):
+    """Bytes of the issue file Location points at, or None when that path is not a file."""
+    if not location:
+        return None
+    candidates = []
+    if os.path.isabs(location):
+        candidates.append(location)
+    if comic_location:
+        candidates.append(os.path.join(comic_location, location))
+    if secondary_folder:
+        candidates.append(os.path.join(secondary_folder, location))
+    seen = set()
+    for path in candidates:
+        path = os.path.normpath(path)
+        if path in seen:
+            continue
+        seen.add(path)
+        try:
+            if os.path.isfile(path):
+                return os.path.getsize(path)
+        except OSError:
+            continue
+    return None
+
+
 class WebInterface(object):
 
     auth = AuthController()
@@ -957,6 +996,7 @@ class WebInterface(object):
             sortcolumn = 'b.Status %s, b.Int_IssueNumber' % sSortDir_0
         elif iSortCol_0 == '5':
             sortcolumn = 'b.Location COLLATE NOCASE %s, b.Int_IssueNumber' % sSortDir_0
+        # Column 6 is Size. Its order is the file's size on disk, applied after the rows are read.
 
         #logger.info('sortcolumn: %s' % sortcolumn)
         queryline = 'SELECT a.ComicLocation as ComicLocation, b.* FROM comics a LEFT JOIN issues b ON a.ComicID = b.ComicID WHERE a.ComicID=? ORDER BY %s' % sortcolumn
@@ -993,6 +1033,12 @@ class WebInterface(object):
                                 secondary = 'secondary'
                 comicsize = helpers.human_size(x['ComicSize'])
 
+            file_bytes = issue_file_bytes(x['ComicLocation'], x['Location'], secondary_folders)
+            try:
+                issue_num = int(x['Int_IssueNumber'])
+            except (TypeError, ValueError):
+                issue_num = 0
+
             foundfilter = False
             for filter in filters:
                 if filter['name'] == x['Status']:
@@ -1014,7 +1060,20 @@ class WebInterface(object):
                            'Status': x['Status'],
                            'ComicSize': comicsize,
                            'ComicID': x['ComicID'],
-                           'ComicName': x['ComicName']})
+                           'ComicName': x['ComicName'],
+                           'FileSize': file_size_label(file_bytes),
+                           '_bytes': file_bytes,
+                           '_n': issue_num})
+
+        if str(iSortCol_0) == '6':
+            # Empty sizes sort first going up and last going down, the way a missing file name does.
+            def size_key(row):
+                n = row.get('_bytes')
+                num = row.get('_n') or 0
+                if sSortDir_0 == 'desc':
+                    return (n is None, -(n or 0), num)
+                return (n is not None, n or 0, num)
+            issues.sort(key=size_key)
 
         #logger.info('issues: %s' % (issues,))
         iDisplayStart = int(iDisplayStart)
@@ -1030,7 +1089,9 @@ class WebInterface(object):
                         if issname is None:
                             issname = ''
                         loc = (row['Location'] or '').lower()
-                        if any([sSearch.lower() in issname.lower(), sSearch.lower() in row['Issue_Number'].lower(), sSearch.lower() in row['Status'], sSearch.lower() in row['IssueDate'].lower(), sSearch.lower() in loc]):
+                        size = (row.get('FileSize') or '').lower()
+                        needle = sSearch.lower()
+                        if any([needle in issname.lower(), needle in row['Issue_Number'].lower(), needle in row['Status'], needle in row['IssueDate'].lower(), needle in loc, needle in size]):
                             filtered.append(row)
                     except Exception as e:
                         pass
@@ -1039,7 +1100,7 @@ class WebInterface(object):
                 rows = filtered[iDisplayStart:(iDisplayStart + iDisplayLength)]
             else:
                 rows = filtered
-            rows = [[row['Issue_Number'], row['IssueName'], row['IssueDate'], row['Status'], row['IssueID'], row['Location'], row['ComicSize'], row['ComicID'], row['ComicName'], row['DigitalDate'], row['ReleaseDate'], row['Secondary'], row['AltIssueNumber']] for row in rows]
+            rows = [[row['Issue_Number'], row['IssueName'], row['IssueDate'], row['Status'], row['IssueID'], row['Location'], row['ComicSize'], row['ComicID'], row['ComicName'], row['DigitalDate'], row['ReleaseDate'], row['Secondary'], row['AltIssueNumber'], row['FileSize']] for row in rows]
         else:
             rows = []
 
@@ -5367,6 +5428,11 @@ class WebInterface(object):
     def series_other_files(self, comicid):
         return self._attention_json(unmatched.series_others(comicid))
     series_other_files.exposed = True
+
+    def series_other_file_delete(self, comicid, path):
+        self._attention_post()
+        return self._attention_json(unmatched.delete_series_file(comicid, path))
+    series_other_file_delete.exposed = True
 
     def libraryCheck(self):
         return serve_template(templatename="librarycheck.html", title="Library check", trash_days=attention.trash_days())

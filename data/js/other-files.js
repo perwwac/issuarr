@@ -19,9 +19,12 @@
       (r.issue ? ' #' + esc(r.issue) : '') + (r.year ? ' (' + esc(r.year) + ')' : '') + '</small>' : '');
   }
 
+  var listed = [];
+
   function row(f) {
     var acts = f.series ? '' :
       '<button type="button" class="btn btn-sm" data-of-match title="Match it to an issue of this series">Match…</button> ' +
+      '<button type="button" class="btn btn-sm btn-danger" data-of-delete data-path="' + esc(f.path) + '" data-name="' + esc(f.name) + '" title="Delete this file from the series folder">Delete</button> ' +
       '<a class="btn btn-sm btn-ghost" href="unmatchedFolder?path=' + encodeURIComponent(f.folder) + '" title="Match it to another series">Other series…</a>';
     return '<tr><td><span title="' + esc(f.path) + '">' + (f.sub ? '<span class="rt-dim">' + esc(f.sub) + '/</span>' : '') + esc(f.name) + '</span>' +
       (f.note ? '<br><small class="rt-dim">' + esc(f.note) + '</small>' : '') + '</td>' +
@@ -30,6 +33,7 @@
 
   function render(d) {
     var files = (d && d.files) || [];
+    listed = files;
     box.hidden = !files.length;
     if (!files.length) { box.innerHTML = ''; return; }
     var loose = files.filter(function (f) { return !f.series; }).length;
@@ -47,7 +51,45 @@
       .catch(function () {});
   }
 
+  function drop(path) {
+    render({ files: listed.filter(function (f) { return f.path !== path; }) });
+  }
+
+  function doDelete(btn, path) {
+    btn.disabled = true;
+    fetch('series_other_file_delete', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ comicid: comicid, path: path })
+    }).then(function (r) {
+      if (!r.ok) throw new Error(r.status);
+      return r.json();
+    }).then(function (d) {
+      if (!d || !d.ok) {
+        btn.disabled = false;
+        if (window.Issuarr) window.Issuarr.toast((d && d.note) || 'Couldn\'t delete the file.', false);
+        return;
+      }
+      drop(path);
+    }).catch(function () {
+      btn.disabled = false;
+      if (window.Issuarr) window.Issuarr.toast('Couldn\'t delete the file. Check the log.', false);
+    });
+  }
+
   box.addEventListener('click', function (e) {
+    var del = e.target.closest('[data-of-delete]');
+    if (del) {
+      var path = del.getAttribute('data-path');
+      var name = del.getAttribute('data-name') || 'this file';
+      var go = function () { doDelete(del, path); };
+      if (window.Issuarr && window.Issuarr.ask) {
+        window.Issuarr.ask('It is removed from disk and cannot be brought back.', { title: 'Delete ' + name + '?', ok: 'Delete', danger: true }, go);
+      } else if (window.confirm('Delete ' + name + ' from disk?')) {
+        go();
+      }
+      return;
+    }
     if (e.target.closest('[data-of-match]') && window.IssuarrMatch) window.IssuarrMatch.open(comicid);
   });
   var dlg = document.getElementById('match-dialog');
