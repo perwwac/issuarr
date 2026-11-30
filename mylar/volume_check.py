@@ -24,7 +24,8 @@ Two ways a file ends up in the wrong place:
   Omnibus and so on, or it is far bigger than the series' other files
   (a two-volume collection read as issue #2).
 
-Nothing is moved here; the series page lists what was found.
+Nothing is moved here; the series page lists what was found. A file the user
+keeps belongs to this series: it stays put and drops off that list.
 """
 
 import os
@@ -102,6 +103,32 @@ def _claimed_by_others(myDB, comic):
     return {r['Location'] for r in rows}
 
 
+def _ensure(myDB):
+    myDB.action('CREATE TABLE IF NOT EXISTS volume_kept (ComicID TEXT, Name TEXT, Size INTEGER, PRIMARY KEY (ComicID, Name))')
+
+
+def _kept(myDB, comicid):
+    """File name -> size when the user said it belongs to this series. Missing table: nothing kept yet."""
+    try:
+        rows = myDB.select('SELECT Name, Size FROM volume_kept WHERE ComicID=?', [str(comicid)])
+    except Exception as e:
+        if 'no such table' not in str(e).lower():
+            raise
+        return {}
+    return {r['Name']: r['Size'] for r in rows}
+
+
+def _drop_kept(myDB, comicid, out):
+    """Leave out files the user kept, while the file is still the same size."""
+    kept = _kept(myDB, comicid)
+    if not kept or not out.get('files'):
+        return out
+    files = [f for f in out['files'] if f['name'] not in kept or kept[f['name']] != f.get('size')]
+    if len(files) == len(out['files']):
+        return out
+    return dict(out, files=files)
+
+
 def check(comicid):
     """The suspect files of a series, for the series page. Cached until the folder changes."""
     from mylar import attention, matching
@@ -114,7 +141,7 @@ def check(comicid):
     with _LOCK:
         hit = _CACHE.get(str(comicid))
     if hit and hit[0] == sig:
-        return hit[1]
+        return _drop_kept(myDB, comicid, hit[1])
 
     issues = myDB.select('SELECT Issue_Number, Location, Status FROM issues WHERE ComicID=?', [comicid])
     linked = {i['Location']: i['Issue_Number'] for i in issues if i['Location'] and i['Status'] == 'Downloaded'}
@@ -131,11 +158,12 @@ def check(comicid):
                             editions.singles(comic['Type'], comic['Corrected_Type']))
     out = {'ok': True, 'whole': whole,
            'files': [dict(f, **found[f['name']]) for f in files if f['name'] in found]}
-    if out['files']:
-        logger.fdebug('[VOLUME-CHECK] %s: %s file(s) may belong to another series.' % (comic['ComicName'], len(out['files'])))
+    shown = _drop_kept(myDB, comicid, out)
+    if shown['files']:
+        logger.fdebug('[VOLUME-CHECK] %s: %s file(s) may belong to another series.' % (comic['ComicName'], len(shown['files'])))
     with _LOCK:
         _CACHE[str(comicid)] = (sig, out)
-    return out
+    return shown
 
 
 def send_away(comicid, name):
@@ -165,3 +193,24 @@ def send_away(comicid, name):
         _CACHE.pop(str(comicid), None)
     matching._rescan(comicid)
     return {'ok': True, 'note': '%s is in Needs attention now. Use File as there to put it in the right series.' % name}
+
+
+def keep(comicid, name):
+    """The user says this flagged file does belong to this series.
+
+    It stays in the folder, still mapped to the same issue, and drops off the review
+    list and the banner. Nothing is moved and the library is not scanned. A replaced
+    file (a different size under the same name) can be flagged again.
+    """
+    myDB = db.DBConnection()
+    comic = myDB.selectone('SELECT * FROM comics WHERE ComicID=?', [comicid]).fetchone()
+    if comic is None:
+        return {'ok': False, 'note': 'That series isn\'t on your watchlist.'}
+    flagged = {f['name']: f for f in check(comicid).get('files', [])}
+    if name not in flagged:
+        return {'ok': False, 'note': 'That file isn\'t one flagged here any more.'}
+    _ensure(myDB)
+    myDB.action('INSERT OR REPLACE INTO volume_kept (ComicID, Name, Size) VALUES (?, ?, ?)',
+                [str(comicid), name, flagged[name].get('size')])
+    logger.info('[VOLUME-CHECK] %s stays in %s.' % (name, comic['ComicName']))
+    return {'ok': True, 'note': '%s stays in %s.' % (name, comic['ComicName'])}

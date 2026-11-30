@@ -1,7 +1,12 @@
+import json
+import shutil
+from pathlib import Path
+
+import cherrypy
 import pytest
 
 import mylar
-from mylar import volume_check
+from mylar import librarysync, updater, volume_check, webserve
 
 MB = 1048576
 
@@ -84,6 +89,11 @@ class FakeDB:
     def selectone(self, q, args=()):
         return self.c.execute(q, args)
 
+    def action(self, q, args=()):
+        cur = self.c.execute(q, args if args is not None else ())
+        self.c.commit()
+        return cur
+
 
 def test_check_skips_files_another_series_in_the_folder_owns(tmp_path, monkeypatch):
     from mylar import attention, matching
@@ -114,3 +124,82 @@ def test_check_skips_files_another_series_in_the_folder_owns(tmp_path, monkeypat
     assert (review / 'Saga Vol 02 TPB.cbz').exists() and not (folder / 'Saga Vol 02 TPB.cbz').exists()
     assert noted == [(str(review / 'Saga Vol 02 TPB.cbz'), 'volume')] and rescanned == ['1']
     assert (folder / 'Saga Vol 01 TPB.cbz').exists()
+
+
+def _series(tmp_path, monkeypatch):
+    """A singles series with two collected files in its folder, one of them already an issue."""
+    from mylar import attention, matching
+    folder = tmp_path / 'Saga (2012)'
+    folder.mkdir()
+    for name in ('Saga 001.cbz', 'Saga Vol 02 TPB.cbz', 'Saga Vol 03 TPB.cbz'):
+        (folder / name).write_bytes(b'x' * 10)
+    db = FakeDB()
+    db.c.execute("INSERT INTO comics VALUES ('1', 'Saga', '2012', ?, 'Print', NULL)", [str(folder)])
+    db.c.execute("INSERT INTO issues VALUES ('a', '1', '1', 'Saga 001.cbz', 'Downloaded')")
+    db.c.execute("INSERT INTO issues VALUES ('b', '1', '2', 'Saga Vol 02 TPB.cbz', 'Downloaded')")
+    monkeypatch.setattr(volume_check.db, 'DBConnection', lambda: db)
+    monkeypatch.setattr(matching, '_extensions', lambda: ('.cbz',))
+    monkeypatch.setattr(mylar, 'CONFIG', type('C', (), {'MULTIPLE_DEST_DIRS': None})(), raising=False)
+    monkeypatch.setattr(attention, 'parse', lambda p: {'issue': None})
+    volume_check._CACHE.clear()
+    return db, folder
+
+
+def test_keep_drops_the_file_from_the_review_and_leaves_it_mapped(tmp_path, monkeypatch):
+    from mylar import attention, matching
+    db, folder = _series(tmp_path, monkeypatch)
+    called = []
+    monkeypatch.setattr(updater, 'forceRescan', lambda *a, **k: called.append('forceRescan'))
+    monkeypatch.setattr(librarysync, 'scanLibrary', lambda *a, **k: called.append('scanLibrary'))
+    monkeypatch.setattr(matching, '_rescan', lambda *a, **k: called.append('rescan'))
+    monkeypatch.setattr(shutil, 'move', lambda *a, **k: called.append('move'))
+    monkeypatch.setattr(attention, 'record', lambda *a, **k: called.append('record'))
+    before = [tuple(r) for r in db.c.execute('SELECT IssueID, Issue_Number, Location, Status FROM issues ORDER BY IssueID')]
+
+    names = {x['name'] for x in volume_check.check('1')['files']}
+    assert names == {'Saga Vol 02 TPB.cbz', 'Saga Vol 03 TPB.cbz'}
+    assert not volume_check.keep('1', 'Saga 001.cbz')['ok']
+    kept = volume_check.keep('1', 'Saga Vol 02 TPB.cbz')
+    assert kept['ok'] and 'stays in Saga' in kept['note']
+
+    left = [x['name'] for x in volume_check.check('1')['files']]
+    assert left == ['Saga Vol 03 TPB.cbz']
+    volume_check._CACHE.clear()
+    assert [x['name'] for x in volume_check.check('1')['files']] == ['Saga Vol 03 TPB.cbz']
+    assert (folder / 'Saga Vol 02 TPB.cbz').read_bytes() == b'x' * 10
+    assert not (tmp_path / 'review').exists()
+    after = [tuple(r) for r in db.c.execute('SELECT IssueID, Issue_Number, Location, Status FROM issues ORDER BY IssueID')]
+    assert after == before
+    assert called == []
+    row = db.c.execute("SELECT Name, Size FROM volume_kept WHERE ComicID='1'").fetchone()
+    assert row['Name'] == 'Saga Vol 02 TPB.cbz' and row['Size'] == 10
+
+    (folder / 'Saga Vol 02 TPB.cbz').write_bytes(b'x' * 11)
+    again = {x['name'] for x in volume_check.check('1')['files']}
+    assert again == {'Saga Vol 02 TPB.cbz', 'Saga Vol 03 TPB.cbz'}
+    assert volume_check.keep('missing', 'Saga Vol 03 TPB.cbz')['ok'] is False
+
+
+def test_keep_endpoint_is_post_only(tmp_path, monkeypatch):
+    _series(tmp_path, monkeypatch)
+    ui = webserve.WebInterface()
+    monkeypatch.setattr(cherrypy.request, 'method', 'GET', raising=False)
+    with pytest.raises(cherrypy.HTTPError) as err:
+        ui.match_keep('1', 'Saga Vol 03 TPB.cbz')
+    assert err.value.code == 405
+    assert {x['name'] for x in volume_check.check('1')['files']} == {'Saga Vol 02 TPB.cbz', 'Saga Vol 03 TPB.cbz'}
+    monkeypatch.setattr(cherrypy.request, 'method', 'POST', raising=False)
+    res = json.loads(ui.match_keep('1', 'Saga Vol 03 TPB.cbz'))
+    assert res['ok'] is True and ui.match_keep.exposed is True
+    assert [x['name'] for x in volume_check.check('1')['files']] == ['Saga Vol 02 TPB.cbz']
+    assert (tmp_path / 'Saga (2012)' / 'Saga Vol 03 TPB.cbz').exists()
+
+
+def test_review_row_offers_keep_without_a_confirm():
+    js = (Path(__file__).resolve().parents[1] / 'data/js/matching.js').read_text(encoding='utf-8')
+    row = js.split("data-away>Move to Needs attention</button>", 1)[1].split('</div>', 1)[0]
+    assert 'data-keep>Keep in this series</button>' in row
+    assert "suspectsAct('[data-away]', 'match_send_away', reloadTable)" in js
+    assert "suspectsAct('[data-keep]', 'match_keep')" in js
+    assert 'Issuarr.ask' not in js and 'confirm(' not in js
+    assert 'forceRescan' not in js and 'scanLibrary' not in js
