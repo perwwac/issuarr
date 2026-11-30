@@ -468,13 +468,15 @@
             <table class="display select" id="annual_table">
                 <thead>
                     <tr>
-                        <th id="aselect" align="left"><input type="checkbox" name="select-all" value="1" id="annuals-select-all" class="checkbox" /></th>
-                        <th id="agroup_name">Gname</th>
-                        <th id="aissuenumber">#</th>
-                        <th id="aissuename">Name</th>
-                        <th id="areldate">Cover Date</th>
-                        <th id="astatus">Status</th>
-                        <th id="aoptions">Options</th>
+                        <th id="aselect" align="left"><input type="checkbox" name="select-all" value="1" id="annuals-select-all" class="checkbox" /><span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the select column" title="Drag to resize the select column"></span></th>
+                        <th id="agroup_name">Gname<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the group column" title="Drag to resize the group column"></span></th>
+                        <th id="aissuenumber">#<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the issue number column" title="Drag to resize the issue number column"></span></th>
+                        <th id="aissuename">Name<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the name column" title="Drag to resize the name column"></span></th>
+                        <th id="areldate">Cover Date<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the date column" title="Drag to resize the date column"></span></th>
+                        <th id="astatus">Status<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the status column" title="Drag to resize the status column"></span></th>
+                        <th id="afilename">File<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the file column" title="Drag to resize the file column"></span></th>
+                        <th id="afilesize">Size<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the size column" title="Drag to resize the size column"></span></th>
+                        <th id="aoptions">Options<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the options column" title="Drag to resize the options column"></span></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -544,11 +546,10 @@
             var slash = name.lastIndexOf('/');
             return slash === -1 ? name : name.slice(slash + 1);
         }
-        // Drag any issues-table header. Widths live on the table, so a redraw keeps them.
+        // Drag any issues or annuals header. Widths live on that table, so a redraw keeps them.
         // File still uses --file-col, so a wider File shows more of the name and Size stays beside it.
+        // Annual headings use the same keys with an "a" prefix (afilename is the file column).
         function bindFileColumnResize() {
-            var table = document.getElementById('issue_table');
-            if (!table) return;
             var prop = {
                 select: '--select-col', issuenumber: '--num-col', issuename: '--name-col', reldate: '--date-col',
                 status: '--status-col', filename: '--file-col', filesize: '--size-col', options: '--options-col'
@@ -558,98 +559,112 @@
                 status: 'is-status-sized', filename: 'is-file-sized', filesize: 'is-size-sized', options: 'is-options-sized'
             };
             var minW = { select: 28, issuenumber: 36, issuename: 48, reldate: 64, status: 56, filename: 64, filesize: 44, options: 72 };
-            function syncCols() {
-                if (!table.classList.contains('is-cols-locked')) return;
-                var cols = table.getElementsByTagName('col');
-                var cells = table.tHead && table.tHead.rows[0] ? table.tHead.rows[0].cells : [];
-                for (var i = 0; i < cells.length; i++) {
-                    var v = prop[cells[i].id] ? table.style.getPropertyValue(prop[cells[i].id]) : cells[i].style.width;
-                    if (v && cols[i]) cols[i].style.width = v;
-                }
+            function colKey(id) {
+                if (prop[id]) return id;
+                if (id && id.charAt(0) === 'a' && prop[id.substring(1)]) return id.substring(1);
+                return id;
             }
-            function lockColumns() {
-                if (table.classList.contains('is-cols-locked')) return;
-                var cells = table.tHead.rows[0].cells;
-                var widths = [];
-                var sum = 0;
-                for (var i = 0; i < cells.length; i++) {
-                    var w = Math.round(cells[i].getBoundingClientRect().width);
-                    widths.push(w);
-                    sum += w;
-                }
-                for (var j = 0; j < cells.length; j++) {
-                    if (prop[cells[j].id]) {
-                        table.style.setProperty(prop[cells[j].id], widths[j] + 'px');
-                        table.classList.add(mark[cells[j].id]);
-                    } else {
-                        cells[j].style.width = widths[j] + 'px';
-                    }
-                }
-                table.style.setProperty('--issue-table-width', sum + 'px');
-                table.classList.add('is-cols-locked');
-                syncCols();
-            }
-            function columnSum() {
-                var cells = table.tHead.rows[0].cells;
-                var sum = 0;
-                for (var i = 0; i < cells.length; i++) {
-                    var v = prop[cells[i].id] ? table.style.getPropertyValue(prop[cells[i].id]) : cells[i].style.width;
-                    sum += parseInt(v, 10) || 0;
-                }
-                return sum;
-            }
-            if (!table.dataset.colResize) {
-                table.dataset.colResize = '1';
-                table.addEventListener('click', function (e) {
-                    if (e.target.closest && e.target.closest('.col-resize')) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                    }
-                }, true);
-                if (window.jQuery) jQuery(table).on('draw.dt', syncCols);
-            }
-            var handles = table.querySelectorAll('thead th .col-resize');
-            for (var h = 0; h < handles.length; h++) {
-                (function (handle) {
-                    if (handle.dataset.bound) return;
-                    handle.dataset.bound = '1';
-                    var th = handle.parentNode;
-                    var drag = null;
-                    handle.addEventListener('pointerdown', function (e) {
-                        if (e.button !== undefined && e.button !== 0) return;
-                        lockColumns();
-                        drag = { id: e.pointerId, x: e.clientX, w: Math.round(th.getBoundingClientRect().width) };
-                        document.body.classList.add('is-col-resize');
-                        try { handle.setPointerCapture(e.pointerId); } catch (err) {}
-                        e.preventDefault();
-                        e.stopPropagation();
-                    });
-                    handle.addEventListener('pointermove', function (e) {
-                        if (!drag || e.pointerId !== drag.id) return;
-                        var id = th.id;
-                        var w = Math.max(minW[id] || 48, Math.round(drag.w + (e.clientX - drag.x)));
-                        if (prop[id]) {
-                            table.style.setProperty(prop[id], w + 'px');
-                            table.classList.add(mark[id]);
-                        } else {
-                            th.style.width = w + 'px';
+            var tables = [document.getElementById('issue_table'), document.getElementById('annual_table')];
+            for (var t = 0; t < tables.length; t++) {
+                (function (table) {
+                    if (!table) return;
+                    function syncCols() {
+                        if (!table.classList.contains('is-cols-locked')) return;
+                        var cols = table.getElementsByTagName('col');
+                        var cells = table.tHead && table.tHead.rows[0] ? table.tHead.rows[0].cells : [];
+                        for (var i = 0; i < cells.length; i++) {
+                            var key = colKey(cells[i].id);
+                            var v = prop[key] ? table.style.getPropertyValue(prop[key]) : cells[i].style.width;
+                            if (v && cols[i]) cols[i].style.width = v;
                         }
-                        table.style.setProperty('--issue-table-width', columnSum() + 'px');
-                        syncCols();
-                        e.preventDefault();
-                    });
-                    function endDrag(e) {
-                        if (!drag || (e && e.pointerId !== undefined && e.pointerId !== drag.id)) return;
-                        drag = null;
-                        document.body.classList.remove('is-col-resize');
                     }
-                    handle.addEventListener('pointerup', endDrag);
-                    handle.addEventListener('pointercancel', endDrag);
-                    handle.addEventListener('click', function (e) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                    });
-                })(handles[h]);
+                    function lockColumns() {
+                        if (table.classList.contains('is-cols-locked')) return;
+                        var cells = table.tHead.rows[0].cells;
+                        var widths = [];
+                        var sum = 0;
+                        for (var i = 0; i < cells.length; i++) {
+                            var w = Math.round(cells[i].getBoundingClientRect().width);
+                            widths.push(w);
+                            sum += w;
+                        }
+                        for (var j = 0; j < cells.length; j++) {
+                            var key = colKey(cells[j].id);
+                            if (prop[key]) {
+                                table.style.setProperty(prop[key], widths[j] + 'px');
+                                table.classList.add(mark[key]);
+                            } else {
+                                cells[j].style.width = widths[j] + 'px';
+                            }
+                        }
+                        table.style.setProperty('--issue-table-width', sum + 'px');
+                        table.classList.add('is-cols-locked');
+                        syncCols();
+                    }
+                    function columnSum() {
+                        var cells = table.tHead.rows[0].cells;
+                        var sum = 0;
+                        for (var i = 0; i < cells.length; i++) {
+                            var key = colKey(cells[i].id);
+                            var v = prop[key] ? table.style.getPropertyValue(prop[key]) : cells[i].style.width;
+                            sum += parseInt(v, 10) || 0;
+                        }
+                        return sum;
+                    }
+                    if (!table.dataset.colResize) {
+                        table.dataset.colResize = '1';
+                        table.addEventListener('click', function (e) {
+                            if (e.target.closest && e.target.closest('.col-resize')) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                            }
+                        }, true);
+                        if (window.jQuery) jQuery(table).on('draw.dt', syncCols);
+                    }
+                    var handles = table.querySelectorAll('thead th .col-resize');
+                    for (var h = 0; h < handles.length; h++) {
+                        (function (handle) {
+                            if (handle.dataset.bound) return;
+                            handle.dataset.bound = '1';
+                            var th = handle.parentNode;
+                            var drag = null;
+                            handle.addEventListener('pointerdown', function (e) {
+                                if (e.button !== undefined && e.button !== 0) return;
+                                lockColumns();
+                                drag = { id: e.pointerId, x: e.clientX, w: Math.round(th.getBoundingClientRect().width) };
+                                document.body.classList.add('is-col-resize');
+                                try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+                                e.preventDefault();
+                                e.stopPropagation();
+                            });
+                            handle.addEventListener('pointermove', function (e) {
+                                if (!drag || e.pointerId !== drag.id) return;
+                                var id = colKey(th.id);
+                                var w = Math.max(minW[id] || 48, Math.round(drag.w + (e.clientX - drag.x)));
+                                if (prop[id]) {
+                                    table.style.setProperty(prop[id], w + 'px');
+                                    table.classList.add(mark[id]);
+                                } else {
+                                    th.style.width = w + 'px';
+                                }
+                                table.style.setProperty('--issue-table-width', columnSum() + 'px');
+                                syncCols();
+                                e.preventDefault();
+                            });
+                            function endDrag(e) {
+                                if (!drag || (e && e.pointerId !== undefined && e.pointerId !== drag.id)) return;
+                                drag = null;
+                                document.body.classList.remove('is-col-resize');
+                            }
+                            handle.addEventListener('pointerup', endDrag);
+                            handle.addEventListener('pointercancel', endDrag);
+                            handle.addEventListener('click', function (e) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                            });
+                        })(handles[h]);
+                    }
+                })(tables[t]);
             }
         }
         function issueStatus(full, withSecondary) {
@@ -1369,8 +1384,8 @@
             });
         }
 
-        // The date heading is rewritten to Store Date or Cover Date. Keep the same drag handle on the
-        // issues table (it sits between that column and Status). A rewritten node is bound again below.
+        // The date heading is rewritten to Store Date or Cover Date. Keep the same drag handle
+        // (it sits between that column and Status). A rewritten node is bound again below.
         function issueDateHeading(label) {
             var name = label === 'Store Date' ? 'store date column' : 'date column';
             return label + '<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the ' + name + '" title="Drag to resize the ' + name + '"></span>';
@@ -1385,11 +1400,11 @@
             annual_item = $('#annual_table').DataTable().column(4).header();
             if (dd == 'Show Cover Date'){ 
                 $(issue_item).html(issueDateHeading('Cover Date'));
-                $(annual_item).html('Cover Date');
+                $(annual_item).html(issueDateHeading('Cover Date'));
                 document.getElementById("display_the_date").innerHTML = 'Show Store Date';
             } else {
                 $(issue_item).html(issueDateHeading('Store Date'));
-                $(annual_item).html('Store Date');
+                $(annual_item).html(issueDateHeading('Store Date'));
                 document.getElementById("display_the_date").innerHTML = 'Show Cover Date';
             }
             bindFileColumnResize();
@@ -1896,6 +1911,26 @@
                            "targets": [6],
                            "visible": true,
                            "render": function (data,type,full){
+                               var name = issueFileName(full[5]);
+                               if (!name) return '';
+                               return '<span class="issue-file" title="' + escHtml(name) + '">' + escHtml(name) + '</span>';
+                           }
+                       },
+                       {
+                           "sortable": true,
+                           "targets": [7],
+                           "visible": true,
+                           "render": function (data,type,full){
+                               var size = full[14] || '';
+                               if (!size) return '';
+                               return '<span class="issue-size" title="' + escHtml(size) + '">' + escHtml(size) + '</span>';
+                           }
+                       },
+                       {
+                           "sortable": true,
+                           "targets": [8],
+                           "visible": true,
+                           "render": function (data,type,full){
                                return issueActions(full, 'a');
                            }
                        },
@@ -1951,6 +1986,8 @@
                          nRow.children[2].id = 'areldate';
                          nRow.children[3].id = 'astatus';
                          nRow.children[4].id = 'aissueid';
+                         if (nRow.children[5]) nRow.children[5].id = 'afilename';
+                         if (nRow.children[6]) nRow.children[6].id = 'afilesize';
                          //[5] = location;
                          //[6] = comicsize;
                          //[7] = comicid;
@@ -1960,6 +1997,7 @@
                          //[11] = groupcomicid;
                          //[12] = storedate;
                          //[13] = digitaldate;
+                         //[14] = filesize;
                          return nRow;
                      },
                      "drawCallback": function (settings) {
@@ -1981,8 +2019,10 @@
                      },
                      "fnInitComplete": function(oSettings, json)
                      {
+                         bindFileColumnResize();
                      },
                 });
+                bindFileColumnResize();
         };
 
         var lastChecked = null;
