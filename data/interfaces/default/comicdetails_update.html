@@ -432,14 +432,14 @@
           <table class="display select" id="issue_table">
                 <thead>
                         <tr>
-                                <th id="select" align="left"><input type="checkbox" name="select_all" value="1" id="issues-select-all" class="checkbox" /></th>
-                                <th id="issuenumber">#</th>
-                                <th id="issuename">Name</th>
-                                <th id="reldate">Cover Date</th>
-                                <th id="status">Status</th>
+                                <th id="select" align="left"><input type="checkbox" name="select_all" value="1" id="issues-select-all" class="checkbox" /><span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the select column" title="Drag to resize the select column"></span></th>
+                                <th id="issuenumber">#<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the issue number column" title="Drag to resize the issue number column"></span></th>
+                                <th id="issuename">Name<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the name column" title="Drag to resize the name column"></span></th>
+                                <th id="reldate">Cover Date<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the date column" title="Drag to resize the date column"></span></th>
+                                <th id="status">Status<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the status column" title="Drag to resize the status column"></span></th>
                                 <th id="filename">File<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the file column" title="Drag to resize the file column"></span></th>
-                                <th id="filesize">Size</th>
-                                <th id="options">Options</th>
+                                <th id="filesize">Size<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the size column" title="Drag to resize the size column"></span></th>
+                                <th id="options">Options<span class="col-resize" role="separator" aria-orientation="vertical" aria-label="Resize the options column" title="Drag to resize the options column"></span></th>
                         </tr>
                 </thead>
                 <tbody>
@@ -544,40 +544,113 @@
             var slash = name.lastIndexOf('/');
             return slash === -1 ? name : name.slice(slash + 1);
         }
-        // Drag the File header. The chosen width lives on the table, so a redraw keeps it and Size stays next to File.
+        // Drag any issues-table header. Widths live on the table, so a redraw keeps them.
+        // File still uses --file-col, so a wider File shows more of the name and Size stays beside it.
         function bindFileColumnResize() {
             var table = document.getElementById('issue_table');
-            var handle = table && table.querySelector('thead th#filename .col-resize');
-            if (!handle || handle.dataset.bound) return;
-            handle.dataset.bound = '1';
-            var th = handle.parentNode;
-            var drag = null;
-            handle.addEventListener('pointerdown', function (e) {
-                if (e.button !== undefined && e.button !== 0) return;
-                drag = { id: e.pointerId, x: e.clientX, w: th.getBoundingClientRect().width };
-                document.body.classList.add('is-col-resize');
-                try { handle.setPointerCapture(e.pointerId); } catch (err) {}
-                e.preventDefault();
-                e.stopPropagation();
-            });
-            handle.addEventListener('pointermove', function (e) {
-                if (!drag || e.pointerId !== drag.id) return;
-                var w = Math.max(64, Math.round(drag.w + (e.clientX - drag.x)));
-                table.style.setProperty('--file-col', w + 'px');
-                table.classList.add('is-file-sized');
-                e.preventDefault();
-            });
-            function endDrag(e) {
-                if (!drag || (e && e.pointerId !== undefined && e.pointerId !== drag.id)) return;
-                drag = null;
-                document.body.classList.remove('is-col-resize');
+            if (!table) return;
+            var prop = {
+                select: '--select-col', issuenumber: '--num-col', issuename: '--name-col', reldate: '--date-col',
+                status: '--status-col', filename: '--file-col', filesize: '--size-col', options: '--options-col'
+            };
+            var mark = {
+                select: 'is-select-sized', issuenumber: 'is-num-sized', issuename: 'is-name-sized', reldate: 'is-date-sized',
+                status: 'is-status-sized', filename: 'is-file-sized', filesize: 'is-size-sized', options: 'is-options-sized'
+            };
+            var minW = { select: 28, issuenumber: 36, issuename: 48, reldate: 64, status: 56, filename: 64, filesize: 44, options: 72 };
+            function syncCols() {
+                if (!table.classList.contains('is-cols-locked')) return;
+                var cols = table.getElementsByTagName('col');
+                var cells = table.tHead && table.tHead.rows[0] ? table.tHead.rows[0].cells : [];
+                for (var i = 0; i < cells.length; i++) {
+                    var v = prop[cells[i].id] ? table.style.getPropertyValue(prop[cells[i].id]) : cells[i].style.width;
+                    if (v && cols[i]) cols[i].style.width = v;
+                }
             }
-            handle.addEventListener('pointerup', endDrag);
-            handle.addEventListener('pointercancel', endDrag);
-            handle.addEventListener('click', function (e) {
-                e.preventDefault();
-                e.stopPropagation();
-            });
+            function lockColumns() {
+                if (table.classList.contains('is-cols-locked')) return;
+                var cells = table.tHead.rows[0].cells;
+                var widths = [];
+                var sum = 0;
+                for (var i = 0; i < cells.length; i++) {
+                    var w = Math.round(cells[i].getBoundingClientRect().width);
+                    widths.push(w);
+                    sum += w;
+                }
+                for (var j = 0; j < cells.length; j++) {
+                    if (prop[cells[j].id]) {
+                        table.style.setProperty(prop[cells[j].id], widths[j] + 'px');
+                        table.classList.add(mark[cells[j].id]);
+                    } else {
+                        cells[j].style.width = widths[j] + 'px';
+                    }
+                }
+                table.style.setProperty('--issue-table-width', sum + 'px');
+                table.classList.add('is-cols-locked');
+                syncCols();
+            }
+            function columnSum() {
+                var cells = table.tHead.rows[0].cells;
+                var sum = 0;
+                for (var i = 0; i < cells.length; i++) {
+                    var v = prop[cells[i].id] ? table.style.getPropertyValue(prop[cells[i].id]) : cells[i].style.width;
+                    sum += parseInt(v, 10) || 0;
+                }
+                return sum;
+            }
+            if (!table.dataset.colResize) {
+                table.dataset.colResize = '1';
+                table.addEventListener('click', function (e) {
+                    if (e.target.closest && e.target.closest('.col-resize')) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                    }
+                }, true);
+                if (window.jQuery) jQuery(table).on('draw.dt', syncCols);
+            }
+            var handles = table.querySelectorAll('thead th .col-resize');
+            for (var h = 0; h < handles.length; h++) {
+                (function (handle) {
+                    if (handle.dataset.bound) return;
+                    handle.dataset.bound = '1';
+                    var th = handle.parentNode;
+                    var drag = null;
+                    handle.addEventListener('pointerdown', function (e) {
+                        if (e.button !== undefined && e.button !== 0) return;
+                        lockColumns();
+                        drag = { id: e.pointerId, x: e.clientX, w: Math.round(th.getBoundingClientRect().width) };
+                        document.body.classList.add('is-col-resize');
+                        try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+                        e.preventDefault();
+                        e.stopPropagation();
+                    });
+                    handle.addEventListener('pointermove', function (e) {
+                        if (!drag || e.pointerId !== drag.id) return;
+                        var id = th.id;
+                        var w = Math.max(minW[id] || 48, Math.round(drag.w + (e.clientX - drag.x)));
+                        if (prop[id]) {
+                            table.style.setProperty(prop[id], w + 'px');
+                            table.classList.add(mark[id]);
+                        } else {
+                            th.style.width = w + 'px';
+                        }
+                        table.style.setProperty('--issue-table-width', columnSum() + 'px');
+                        syncCols();
+                        e.preventDefault();
+                    });
+                    function endDrag(e) {
+                        if (!drag || (e && e.pointerId !== undefined && e.pointerId !== drag.id)) return;
+                        drag = null;
+                        document.body.classList.remove('is-col-resize');
+                    }
+                    handle.addEventListener('pointerup', endDrag);
+                    handle.addEventListener('pointercancel', endDrag);
+                    handle.addEventListener('click', function (e) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                    });
+                })(handles[h]);
+            }
         }
         function issueStatus(full, withSecondary) {
             var st = full[3] || '';
