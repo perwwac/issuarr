@@ -163,3 +163,47 @@ def test_file_column_has_a_resize_handle():
     assert sized and 'max-width: 100%' in sized.group(1)
     assert 'var(--file-col)' in css
     assert '#annual_table .col-resize' not in css and '#annual_table .issue-file' not in css
+
+
+@pytest.mark.unit
+def test_every_issue_column_has_a_resize_handle():
+    """Each issues column can be dragged. A handle click does not sort. Annuals have none."""
+    html = (ROOT / 'data/interfaces/default/comicdetails_update.html').read_text(encoding='utf-8')
+    block = html[html.index('id="issue_table"'):html.index('id="annual_table"')]
+    header = block[block.index('<thead>'):block.index('</thead>')]
+    columns = [
+        ('id="select"', 'Resize the select column'),
+        ('id="issuenumber"', 'Resize the issue number column'),
+        ('id="issuename"', 'Resize the name column'),
+        ('id="reldate"', 'Resize the date column'),
+        ('id="status"', 'Resize the status column'),
+        ('id="filename"', 'Resize the file column'),
+        ('id="filesize"', 'Resize the size column'),
+        ('id="options"', 'Resize the options column'),
+    ]
+    assert header.count('class="col-resize"') == len(columns)
+    for i, (col_id, label) in enumerate(columns):
+        start = header.index(col_id)
+        end = header.index(columns[i + 1][0]) if i + 1 < len(columns) else len(header)
+        cell = header[start:end]
+        assert cell.count('class="col-resize"') == 1
+        assert cell.index('col-resize') > cell.index('>')
+        assert label in cell and 'role="separator"' in cell
+        assert 'Drag to resize' in cell
+    annual = html[html.index('id="annual_table"'):html.index('</thead>', html.index('id="annual_table"'))]
+    assert 'col-resize' not in annual
+    fn = html[html.index('function bindFileColumnResize'):html.index('function issueStatus')]
+    assert "getElementById('issue_table')" in fn
+    assert "querySelectorAll('thead th .col-resize')" in fn
+    assert 'addEventListener(\'click\'' in fn and 'stopPropagation' in fn
+    assert 'closest(\'.col-resize\')' in fn
+    assert 'annual' not in fn
+    assert '--file-col' in fn and 'is-file-sized' in fn and 'is-cols-locked' in fn
+    for token in ('--select-col', '--num-col', '--name-col', '--date-col', '--status-col', '--size-col', '--options-col',
+                  'is-select-sized', 'is-num-sized', 'is-name-sized', 'is-date-sized', 'is-status-sized', 'is-size-sized', 'is-options-sized'):
+        assert token in fn
+    css = _css_without_comments(ROOT / 'data/css/issuarr.css')
+    assert 'table-layout: fixed' in css and 'var(--issue-table-width)' in css
+    for token in ('--select-col', '--num-col', '--name-col', '--date-col', '--status-col', '--file-col', '--size-col', '--options-col'):
+        assert 'var(%s)' % token in css
+    assert '#annual_table .col-resize' not in css
