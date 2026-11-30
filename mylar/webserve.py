@@ -1124,8 +1124,26 @@ class WebInterface(object):
 
         myDB = db.DBConnection()
         annuals = []
+        # File is column 6 and Size is column 7. The hidden group column is index 1, so these
+        # sit one past the issues table. Size order is the file's size on disk, applied after the rows are read.
+        sSortDir_0 = 'asc' if str(sSortDir_0).lower() == 'asc' else 'desc'
         if mylar.CONFIG.ANNUALS_ON:
             annualslist = myDB.select("SELECT * FROM annuals WHERE ComicID=? AND NOT Deleted ORDER BY ReleaseDate ASC, Int_IssueNumber DESC", [ComicID])
+            comic_location = None
+            secondary_folders = None
+            comic_row = myDB.selectone('SELECT ComicLocation FROM comics WHERE ComicID=?', [ComicID]).fetchone()
+            if comic_row:
+                comic_location = comic_row['ComicLocation']
+            if mylar.CONFIG.MULTIPLE_DEST_DIRS and comic_location:
+                try:
+                    folded = os.path.join(mylar.CONFIG.MULTIPLE_DEST_DIRS, os.path.basename(comic_location))
+                    if os.path.exists(folded):
+                        secondary_folders = folded
+                    else:
+                        ff = mylar.filers.FileHandlers(ComicID=ComicID)
+                        secondary_folders = ff.secondary_folders(comic_location)
+                except Exception:
+                    pass
         #    #we need to load in the annual['ReleaseComicName'] and annual['ReleaseComicID']
         #    #then group by ReleaseComicID, in an attempt to create seperate tables for each different annual series.
         #    #this should allow for annuals, specials, one-shots, etc all to be included if desired.
@@ -1183,6 +1201,7 @@ class WebInterface(object):
                     sort_date = int(re.sub('[^0-9]', '', ann['IssueDate']).strip())
                 else:
                     sort_date = int(re.sub('[^0-9]', '', ann['ReleaseDate']).strip())
+                file_bytes = issue_file_bytes(comic_location, ann['Location'], secondary_folders)
                 annuals.append({"Issue_Number":      ann['Issue_Number'],
                                 "Int_IssueNumber":   ann['Int_IssueNumber'],
                                 "IssueName":         issuename,
@@ -1198,7 +1217,9 @@ class WebInterface(object):
                                 "ComicName":         ann['ComicName'],
                                 "ComicSize":         helpers.human_size(ann['ComicSize']),
                                 "ReleaseComicName":  ann['ReleaseComicName'],
-                                "PrevComicID":       prevcomicid})
+                                "PrevComicID":       prevcomicid,
+                                "FileSize":          file_size_label(file_bytes),
+                                "_bytes":            file_bytes})
 
                 prevcomicid = ann['ReleaseComicID']
                 if ann['IssueDate'] == '0000-00-00':
@@ -1239,7 +1260,34 @@ class WebInterface(object):
             if len(annuals) > 0:
                 #final_list = sorted(annuals, key=itemgetter('ReleaseComicID', 'SortDate', 'Int_IssueNumber'))
                 final_list = sorted(annuals, key=lambda k: (-k['SortDate'], k['Int_IssueNumber']))
-                rows = [[row['Issue_Number'], row['IssueName'], row['IssueDate'], row['Status'], row['IssueID'], row['Location'], row['ComicSize'], row['ComicID'], row['ReleaseComicName'], row['ReleaseComicID'], row['GroupName'], row['annualComicID'], row['ReleaseDate'], row['DigitalDate']] for row in final_list]
+                if str(iSortCol_0) == '6':
+                    # Empty names sort first going up and last going down, the way a missing issue file does.
+                    final_list = sorted(final_list, key=lambda k: k.get('Int_IssueNumber') or 0)
+                    final_list = sorted(final_list, key=lambda k: (bool(k.get('Location')), (k.get('Location') or '').lower()), reverse=(sSortDir_0 == 'desc'))
+                elif str(iSortCol_0) == '7':
+                    def size_key(row):
+                        n = row.get('_bytes')
+                        num = row.get('Int_IssueNumber') or 0
+                        if sSortDir_0 == 'desc':
+                            return (n is None, -(n or 0), num)
+                        return (n is not None, n or 0, num)
+                    final_list = sorted(final_list, key=size_key)
+                if sSearch:
+                    needle = sSearch.lower()
+                    matched = []
+                    for row in final_list:
+                        try:
+                            issname = row['IssueName']
+                            if issname is None:
+                                issname = ''
+                            loc = (row.get('Location') or '').lower()
+                            size = (row.get('FileSize') or '').lower()
+                            if any([needle in issname.lower(), needle in row['Issue_Number'].lower(), needle in row['Status'], needle in row['IssueDate'].lower(), needle in loc, needle in size]):
+                                matched.append(row)
+                        except Exception:
+                            pass
+                    final_list = matched
+                rows = [[row['Issue_Number'], row['IssueName'], row['IssueDate'], row['Status'], row['IssueID'], row['Location'], row['ComicSize'], row['ComicID'], row['ReleaseComicName'], row['ReleaseComicID'], row['GroupName'], row['annualComicID'], row['ReleaseDate'], row['DigitalDate'], row['FileSize']] for row in final_list]
                 filtered = len(rows)
 
         return json.dumps({
