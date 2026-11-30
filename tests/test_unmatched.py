@@ -1,12 +1,15 @@
 """The Library's Unmatched tab: comic files a scan saw that no issue points to."""
+import json
 import os
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 
+import cherrypy
 import pytest
 
 import mylar
-from mylar import attention, librarysync, unmatched
+from mylar import attention, librarysync, matching, unmatched, updater, webserve
 
 
 class DB:
@@ -216,3 +219,99 @@ def test_the_series_page_lists_files_that_are_not_its_own(lib, monkeypatch):
     assert rows['The Avengers 268 (1986).cbz']['series'] == {'id': '2128', 'name': 'The Avengers', 'year': '1963', 'number': '268'}
     loose = rows['Avengers Sketchbook.cbz']
     assert loose['series'] is None and loose['sub'] == 'Extras' and loose['note'] == 'May be another volume.'
+
+
+def no_scan(monkeypatch):
+    called = []
+    monkeypatch.setattr(updater, 'forceRescan', lambda *a, **k: called.append('forceRescan'))
+    monkeypatch.setattr(librarysync, 'scanLibrary', lambda *a, **k: called.append('scanLibrary'))
+    monkeypatch.setattr(matching, '_rescan', lambda *a, **k: called.append('rescan'))
+    return called
+
+
+@pytest.mark.unit
+def test_delete_removes_an_unmapped_file_and_does_not_scan(lib, monkeypatch):
+    db, paths, root = lib
+    called = no_scan(monkeypatch)
+    res = unmatched.delete_series_file('7084', paths['below_series'])
+    assert res == {'ok': True}
+    assert not os.path.exists(paths['below_series'])
+    assert os.path.isdir(os.path.dirname(paths['below_series']))
+    assert db.conn.execute('SELECT Path FROM library_files WHERE Path=?', [paths['below_series']]).fetchone() is None
+    assert called == []
+    assert os.path.exists(paths['tied'])
+
+
+@pytest.mark.unit
+def test_delete_refuses_a_directory_a_linked_file_and_anything_outside(lib, monkeypatch):
+    db, paths, root = lib
+    series = root / 'Marvel' / 'Avengers (1998)'
+    folder = series / 'Empty'
+    folder.mkdir()
+    assert unmatched.delete_series_file('7084', str(folder))['note'] == 'Folders aren\'t deleted from here.'
+    assert unmatched.delete_series_file('7084', str(series))['note'] == 'Folders aren\'t deleted from here.'
+    assert folder.is_dir() and series.is_dir()
+    linked = unmatched.delete_series_file('7084', paths['tied'])
+    assert linked['ok'] is False and os.path.exists(paths['tied'])
+    outside = unmatched.delete_series_file('7084', paths['loose'])
+    assert outside['ok'] is False and 'folder' in outside['note'] and os.path.exists(paths['loose'])
+    sneaky = str(series / '..' / '..' / 'Image' / 'Spawn' / 'Spawn 001.cbr')
+    assert unmatched.delete_series_file('7084', sneaky)['ok'] is False
+    assert os.path.exists(paths['loose'])
+    secret = root / 'secret.cbz'
+    secret.write_bytes(b'secret-bytes')
+    link = series / 'link.cbz'
+    link.symlink_to(secret)
+    refused = unmatched.delete_series_file('7084', str(link))
+    assert refused['ok'] is False and secret.read_bytes() == b'secret-bytes' and link.is_symlink()
+    missing = unmatched.delete_series_file('7084', str(series / 'No Such.cbz'))
+    assert missing['ok'] is False and 'isn\'t there' in missing['note']
+    db.conn.execute('INSERT INTO annuals VALUES (?, ?)', ['7084', 'Extras/Avengers Sketchbook.cbz'])
+    annual = unmatched.delete_series_file('7084', paths['below_series'])
+    assert annual['ok'] is False and os.path.exists(paths['below_series'])
+    db.conn.execute('INSERT INTO comics VALUES (?, ?, ?, ?)', ['2128', 'The Avengers', '1963', str(series)])
+    db.conn.execute('INSERT INTO issues VALUES (?, ?)', ['2128', 'The Avengers 268 (1986).cbz'])
+    other = unmatched.delete_series_file('7084', paths['in_series'])
+    assert other['ok'] is False and os.path.exists(paths['in_series'])
+    assert unmatched.delete_series_file('missing', paths['in_series'])['ok'] is False
+    cover = series / 'cover.jpg'
+    cover.write_bytes(b'jpg')
+    assert unmatched.delete_series_file('7084', str(cover))['ok'] is False
+    assert cover.read_bytes() == b'jpg'
+
+
+@pytest.mark.unit
+def test_delete_reports_an_error_and_leaves_the_file(lib, monkeypatch):
+    _, paths, _ = lib
+
+    def fail(*a, **k):
+        raise OSError('read-only')
+
+    monkeypatch.setattr(unmatched.os, 'remove', fail)
+    res = unmatched.delete_series_file('7084', paths['in_series'])
+    assert res['ok'] is False and 'Couldn\'t delete' in res['note']
+    assert os.path.exists(paths['in_series'])
+
+
+@pytest.mark.unit
+def test_delete_endpoint_is_post_only(lib, monkeypatch):
+    _, paths, _ = lib
+    called = no_scan(monkeypatch)
+    ui = webserve.WebInterface()
+    monkeypatch.setattr(cherrypy.request, 'method', 'GET', raising=False)
+    with pytest.raises(cherrypy.HTTPError) as err:
+        ui.series_other_file_delete('7084', paths['in_series'])
+    assert err.value.code == 405 and os.path.exists(paths['in_series'])
+    monkeypatch.setattr(cherrypy.request, 'method', 'POST', raising=False)
+    res = json.loads(ui.series_other_file_delete('7084', paths['in_series']))
+    assert res['ok'] is True and not os.path.exists(paths['in_series']) and called == []
+    assert ui.series_other_file_delete.exposed is True
+
+
+@pytest.mark.unit
+def test_other_files_row_puts_delete_beside_match():
+    js = (Path(__file__).resolve().parents[1] / 'data/js/other-files.js').read_text(encoding='utf-8')
+    assert js.index('data-of-match') < js.index('data-of-delete') < js.index('Other series…')
+    assert 'btn-danger' in js and '>Delete</button>' in js
+    assert 'series_other_file_delete' in js and 'Issuarr.ask' in js
+    assert 'forceRescan' not in js and 'scanLibrary' not in js

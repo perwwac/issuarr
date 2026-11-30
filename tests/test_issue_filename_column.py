@@ -1,4 +1,5 @@
-"""Issues tab: the file column reads Location, and the table header sits beside Status."""
+"""Issues tab: the file column reads Location, and the table header sits beside Status.
+The size column, immediately to the right of File, is that file's size on disk."""
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -62,10 +63,73 @@ def test_file_column_sorts_by_location(issues):
     assert asc == ['i1', 'i2', 'i3']
 
 
+def write_issue(tmp_path, location, size):
+    path = tmp_path / location
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b'x' * size)
+    return path
+
+
 @pytest.mark.unit
-def test_issues_table_header_puts_file_beside_status():
+def test_size_labels():
+    assert webserve.file_size_label(None) == ''
+    assert webserve.file_size_label(0) == '0 B'
+    assert webserve.file_size_label(1023) == '1023 B'
+    assert webserve.file_size_label(1024) == '1 KB'
+    assert webserve.file_size_label(1024 * 1024) == '1.0 MB'
+    assert webserve.file_size_label(int(2.5 * 1024 * 1024)) == '2.5 MB'
+    assert webserve.file_size_label(1024 ** 3) == '1.0 GB'
+
+
+@pytest.mark.unit
+def test_size_is_the_file_on_disk_and_empty_without_one(issues, tmp_path):
+    write_issue(tmp_path, 'Saga 003 (2012).cbz', 2048)
+    rows = {r[4]: r for r in load(issues)}
+    assert rows['i1'][13] == ''                 # no Location
+    assert rows['i2'][13] == ''                 # Location set, file not on disk
+    assert rows['i3'][13] == '2 KB'
+    assert rows['i3'][5] == 'Saga 003 (2012).cbz'
+    assert rows['i3'][6] != '2 KB'              # ComicSize stays the stored value, not the disk size
+
+
+@pytest.mark.unit
+def test_filter_matches_the_size(issues, tmp_path):
+    write_issue(tmp_path, 'Saga 003 (2012).cbz', 2048)
+    write_issue(tmp_path, 'annuals/Saga 002 (2012).cbz', 3 * 1024 * 1024)
+    found = load(issues, sSearch='3.0 MB')
+    assert [r[4] for r in found] == ['i2']
+
+
+@pytest.mark.unit
+def test_size_column_sorts_by_bytes(issues, tmp_path):
+    write_issue(tmp_path, 'Saga 003 (2012).cbz', 100)
+    write_issue(tmp_path, 'annuals/Saga 002 (2012).cbz', 5000)
+    asc = [r[4] for r in load(issues, iSortCol_0='6', sSortDir_0='asc')]
+    desc = [r[4] for r in load(issues, iSortCol_0='6', sSortDir_0='desc')]
+    assert asc == ['i1', 'i3', 'i2']
+    assert desc == ['i2', 'i3', 'i1']
+
+
+@pytest.mark.unit
+def test_size_reads_the_secondary_folder(issues, tmp_path, monkeypatch):
+    extra = tmp_path / 'more'
+    (extra / tmp_path.name).mkdir(parents=True)
+    (extra / tmp_path.name / 'Saga 003 (2012).cbz').write_bytes(b'x' * 4096)
+    monkeypatch.setattr(mylar, 'CONFIG', SimpleNamespace(MULTIPLE_DEST_DIRS=str(extra)), raising=False)
+    rows = {r[4]: r for r in load(issues)}
+    assert rows['i3'][13] == '4 KB'
+
+
+@pytest.mark.unit
+def test_issues_table_header_puts_size_beside_file():
     html = (ROOT / 'data/interfaces/default/comicdetails_update.html').read_text(encoding='utf-8')
     block = html[html.index('id="issue_table"'):html.index('id="annual_table"')]
-    assert block.index('id="status"') < block.index('id="filename">File') < block.index('id="options"')
+    assert block.index('id="status"') < block.index('id="filename">File') < block.index('id="filesize">Size') < block.index('id="options"')
     assert 'function issueFileName(loc)' in html
     assert 'issueFileName(full[5])' in html
+    assert 'full[13]' in html and 'issue-size' in html
+    annual = html[html.index('id="annual_table"'):html.index('</thead>', html.index('id="annual_table"'))]
+    assert 'Size' not in annual and 'filesize' not in annual
+    annual_js = html[html.index('"ajaxSource": "loadAnnualDetails"'):html.index('"rowGroup"')]
+    assert "issueActions(full, 'a')" in annual_js
+    assert 'issue-size' not in annual_js
